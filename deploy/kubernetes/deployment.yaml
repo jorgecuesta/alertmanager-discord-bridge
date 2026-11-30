@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager-discord-bridge
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: alertmanager-discord-bridge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager-discord-bridge
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: alertmanager-discord-bridge
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bridge
+          # Pin by digest in production: ...:0.1.0@sha256:<digest>
+          image: ghcr.io/jorgecuesta/alertmanager-discord-bridge:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DISCORD_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: alertmanager-discord-bridge
+                  key: webhook-url
+            - name: AUTH_TOKEN_FILE
+              value: /etc/alertmanager-discord-bridge/auth-token
+            - name: DISCORD_MENTION
+              value: "@here"
+          volumeMounts:
+            - name: auth
+              mountPath: /etc/alertmanager-discord-bridge
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: auth
+          secret:
+            secretName: alertmanager-discord-bridge
+            items:
+              - key: auth-token
+                path: auth-token
