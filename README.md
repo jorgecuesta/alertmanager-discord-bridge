@@ -278,10 +278,22 @@ cosign verify ghcr.io/jorgecuesta/alertmanager-discord-bridge@<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+Each GitHub release also carries `image-<version>.txt`, the image reference with
+its digest, and a cosign bundle signing it. To check that a release points at
+the image this repository built:
+
+```sh
+cosign verify-blob image-<version>.txt \
+  --bundle image-<version>.txt.sigstore.json \
+  --certificate-identity-regexp 'https://github.com/jorgecuesta/alertmanager-discord-bridge/.github/workflows/release-please.yml@refs/heads/main' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 ## Development
 
 ```sh
 make test    # go test -race with coverage
+make fuzz    # 60 s of fuzzing per target
 make lint    # gofmt, go vet, staticcheck, actionlint
 make vuln    # govulncheck
 make docker  # build the image
