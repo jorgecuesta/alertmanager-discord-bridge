@@ -136,23 +136,24 @@ func (r *Renderer) embed(a alertmanager.Alert, lvl Level) discord.Embed {
 		}
 	}
 
-	now := r.now().UTC()
-	if lvl == Recovered {
-		end := a.EndsAt
-		if end.IsZero() {
-			end = now
-		}
+	// As in the original prototype: no time field without a start time,
+	// and a resolved alert without an end time shows "Since".
+	switch now := r.now().UTC(); {
+	case a.StartsAt.IsZero():
+	case lvl == Recovered && !a.EndsAt.IsZero():
 		fields = append(fields, discord.Field{
 			Name:   "Lasted",
-			Value:  fmt.Sprintf("%s (until %s UTC)", HumanDuration(end.Sub(a.StartsAt)), end.UTC().Format("15:04")),
+			Value:  fmt.Sprintf("%s (until %s UTC)", HumanDuration(a.EndsAt.Sub(a.StartsAt)), a.EndsAt.UTC().Format("15:04")),
 			Inline: true,
 		})
-	} else {
+	default:
 		fields = append(fields, discord.Field{
 			Name:   "Since",
 			Value:  fmt.Sprintf("%s UTC (%s)", a.StartsAt.UTC().Format("2006-01-02 15:04"), HumanDuration(now.Sub(a.StartsAt))),
 			Inline: true,
 		})
+	}
+	if lvl != Recovered {
 		detail := clean(a.Annotations["description"])
 		if detail == "" {
 			detail = clean(a.Annotations["message"])

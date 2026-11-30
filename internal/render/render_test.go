@@ -250,12 +250,19 @@ func TestRecovered(t *testing.T) {
 	}
 }
 
-func TestRecoveredWithoutEndsAt(t *testing.T) {
-	a := firing(map[string]string{"alertname": "X"}, nil)
-	a.Status = alertmanager.StatusResolved
-	m, _ := fieldMap(renderOne(t, newRenderer(nil), a).Embed)
-	if want := "5m (until 12:05 UTC)"; m["Lasted"].Value != want {
-		t.Errorf("Lasted = %q, want %q", m["Lasted"].Value, want)
+func TestTimeFieldEdgeCases(t *testing.T) {
+	resolvedNoEnd := firing(map[string]string{"alertname": "X"}, nil)
+	resolvedNoEnd.Status = alertmanager.StatusResolved
+	m, _ := fieldMap(renderOne(t, newRenderer(nil), resolvedNoEnd).Embed)
+	if want := "2026-11-30 12:00 UTC (5m)"; m["Since"].Value != want {
+		t.Errorf("resolved without endsAt: Since = %q, want %q", m["Since"].Value, want)
+	}
+
+	noStart := firing(map[string]string{"alertname": "X"}, nil)
+	noStart.StartsAt = time.Time{}
+	_, names := fieldMap(renderOne(t, newRenderer(nil), noStart).Embed)
+	if strings.Join(names, ",") != "What" {
+		t.Errorf("no startsAt: fields = %v, want only What", names)
 	}
 }
 

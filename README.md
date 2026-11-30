@@ -109,7 +109,7 @@ route:
 receivers:
   - name: discord
     webhook_configs:
-      - url: http://alertmanager-discord-bridge.monitoring:8080/alert
+      - url: http://alertmanager-discord-bridge:8080/alert
         send_resolved: true
         # Only when the bridge has AUTH_TOKEN / AUTH_TOKEN_FILE set:
         http_config:
@@ -118,7 +118,9 @@ receivers:
             credentials_file: /etc/alertmanager/secrets/alertmanager-discord-bridge/auth-token
 ```
 
-Send to a named channel with `url: http://alertmanager-discord-bridge.monitoring:8080/alert/<channel>`.
+Use the Service's full name (`alertmanager-discord-bridge.<namespace>.svc`) when
+Alertmanager runs in another namespace. Send to a named channel with
+`url: http://alertmanager-discord-bridge:8080/alert/<channel>`.
 
 With the [prometheus-operator](https://prometheus-operator.dev/), use an
 `AlertmanagerConfig`:
@@ -135,7 +137,7 @@ spec:
   receivers:
     - name: discord
       webhookConfigs:
-        - url: http://alertmanager-discord-bridge.monitoring:8080/alert
+        - url: http://alertmanager-discord-bridge:8080/alert
           sendResolved: true
           httpConfig:
             authorization:
@@ -148,9 +150,24 @@ spec:
 ### Keep a fallback route
 
 If the bridge is down, Alertmanager cannot deliver through it. Keep a native
-`discord_configs` receiver for at least one alert that fires when the bridge
-itself is unhealthy, for example an `up{job="alertmanager-discord-bridge"} == 0`
-rule routed to the native receiver:
+`discord_configs` receiver and route to it an alert that fires when the bridge
+itself is unhealthy. With Prometheus scraping the bridge's `/metrics` under
+`job="alertmanager-discord-bridge"` (the scrape configuration is not part of
+`deploy/`), a rule such as:
+
+```yaml
+groups:
+  - name: alertmanager-discord-bridge
+    rules:
+      - alert: AlertmanagerDiscordBridgeDown
+        # absent() also fires when the target disappeared entirely.
+        expr: up{job="alertmanager-discord-bridge"} == 0 or absent(up{job="alertmanager-discord-bridge"})
+        for: 5m
+        labels:
+          severity: critical
+```
+
+routed to the native receiver:
 
 ```yaml
 route:
