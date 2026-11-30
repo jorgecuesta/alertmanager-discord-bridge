@@ -1,0 +1,5 @@
+.local/
+/dist/
+/alertmanager-discord-bridge
+*.out
+coverage.*
