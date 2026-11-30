@@ -8,7 +8,10 @@
   "packages": {
     ".": {
       "package-name": "alertmanager-discord-bridge",
-      "changelog-path": "CHANGELOG.md"
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        "deploy/kubernetes/deployment.yaml"
+      ]
     }
   }
 }

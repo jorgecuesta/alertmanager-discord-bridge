@@ -24,8 +24,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: bridge
-          # Pin by digest in production: ...:0.1.0@sha256:<digest>
-          image: ghcr.io/jorgecuesta/alertmanager-discord-bridge:0.1.0
+          # Pin by digest in production: ...:<version>@sha256:<digest>
+          image: ghcr.io/jorgecuesta/alertmanager-discord-bridge:1.0.0 # x-release-please-version
           ports:
             - name: http
               containerPort: 8080
