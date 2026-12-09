@@ -33,6 +33,9 @@ const (
 	EnvMaxBodyBytes     = "MAX_BODY_BYTES"
 	EnvDiscordTimeout   = "DISCORD_TIMEOUT"
 	EnvLogLevel         = "LOG_LEVEL"
+	EnvHBTimeout        = "HEARTBEAT_TIMEOUT"
+	EnvHBChannel        = "HEARTBEAT_CHANNEL"
+	EnvHBName           = "HEARTBEAT_NAME"
 )
 
 // DefaultChannel is the key of the channel served at POST /alert.
@@ -100,6 +103,11 @@ type Config struct {
 	LogLevel       slog.Level
 	// InsecureWebhookHost reports that webhook host validation is disabled.
 	InsecureWebhookHost bool
+	// HeartbeatTimeout enables the dead man's switch when > 0: the bridge
+	// posts to HeartbeatChannel when POST /heartbeat stays silent this long.
+	HeartbeatTimeout time.Duration
+	HeartbeatChannel string
+	HeartbeatName    string
 }
 
 // ChannelNames returns the configured channel names, sorted.
@@ -259,10 +267,42 @@ func Load(environ []string, readFile func(string) ([]byte, error)) (*Config, err
 		}
 	}
 
+	cfg.loadHeartbeat(get, &errs)
+
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// maxHeartbeatName keeps the watcher name short enough for an embed title.
+const maxHeartbeatName = 100
+
+func (c *Config) loadHeartbeat(get func(string) string, errs *[]error) {
+	timeout, channel, name := get(EnvHBTimeout), get(EnvHBChannel), get(EnvHBName)
+	if timeout == "" {
+		if channel != "" || name != "" {
+			*errs = append(*errs, fmt.Errorf("%s and %s need %s", EnvHBChannel, EnvHBName, EnvHBTimeout))
+		}
+		return
+	}
+	d, err := time.ParseDuration(timeout)
+	if err != nil || d < 10*time.Second {
+		*errs = append(*errs, fmt.Errorf("%s: %q is not a duration of at least 10s (e.g. 5m)", EnvHBTimeout, timeout))
+		return
+	}
+	c.HeartbeatTimeout = d
+	c.HeartbeatChannel = channelName(strings.ToUpper(strings.ReplaceAll(channel, "-", "_")))
+	if channel == "" {
+		c.HeartbeatChannel = DefaultChannel
+	}
+	if _, ok := c.Channels[c.HeartbeatChannel]; !ok && len(c.Channels) > 0 {
+		*errs = append(*errs, fmt.Errorf("%s: no webhook configured for channel %q", EnvHBChannel, channel))
+	}
+	if len([]rune(name)) > maxHeartbeatName {
+		*errs = append(*errs, fmt.Errorf("%s: longer than %d characters", EnvHBName, maxHeartbeatName))
+	}
+	c.HeartbeatName = name
 }
 
 // LoadFromOS is Load with the process environment.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/jorgecuesta/alertmanager-discord-bridge/internal/config"
 	"github.com/jorgecuesta/alertmanager-discord-bridge/internal/discord"
+	"github.com/jorgecuesta/alertmanager-discord-bridge/internal/heartbeat"
 	"github.com/jorgecuesta/alertmanager-discord-bridge/internal/metrics"
 	"github.com/jorgecuesta/alertmanager-discord-bridge/internal/render"
 	"github.com/jorgecuesta/alertmanager-discord-bridge/internal/server"
@@ -59,9 +60,31 @@ func run() error {
 	client := discord.NewClient(cfg.DiscordTimeout, version)
 	client.Observe = m.Discord
 	r := render.New(cfg.BrokenAlerts, cfg.WhereLabels, time.Now)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	api := server.New(cfg, r, client, m, log)
+	if cfg.HeartbeatTimeout > 0 {
+		ch := cfg.Channels[cfg.HeartbeatChannel]
+		hb := heartbeat.New(heartbeat.Options{
+			Timeout: cfg.HeartbeatTimeout, Name: cfg.HeartbeatName,
+			Username: cfg.Username, AvatarURL: cfg.AvatarURL, Mention: ch.Mention,
+			Send: func(ctx context.Context, p discord.Payload) error {
+				sctx, cancel := context.WithTimeout(ctx, 50*time.Second)
+				defer cancel()
+				return client.Send(sctx, ch.WebhookURL, p)
+			},
+			Log: log,
+		})
+		api.SetHeartbeat(hb)
+		m.SetHeartbeatState(hb.State)
+		go hb.Run(ctx, heartbeat.Interval(cfg.HeartbeatTimeout))
+		log.Info("heartbeat watch on", "timeout", cfg.HeartbeatTimeout.String(), "channel", cfg.HeartbeatChannel, "name", cfg.HeartbeatName)
+	}
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           server.New(cfg, r, client, m, log).Handler(),
+		Handler:           api.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -69,9 +92,6 @@ func run() error {
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	errc := make(chan error, 1)
 	go func() {

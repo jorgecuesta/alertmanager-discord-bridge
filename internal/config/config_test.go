@@ -209,3 +209,34 @@ func TestErrorsAreJoinedInStableOrder(t *testing.T) {
 		t.Errorf("errors not sorted: %v", err1)
 	}
 }
+
+func TestHeartbeat(t *testing.T) {
+	cfg := mustLoad(t, "DISCORD_WEBHOOK_URL="+hookA)
+	if cfg.HeartbeatTimeout != 0 {
+		t.Errorf("heartbeat on by default: %v", cfg.HeartbeatTimeout)
+	}
+	cfg = mustLoad(t, "DISCORD_WEBHOOK_URL="+hookA, "DISCORD_WEBHOOK_URL_ML_DEMO="+hookB,
+		"HEARTBEAT_TIMEOUT=5m", "HEARTBEAT_CHANNEL=ml-demo", "HEARTBEAT_NAME=site-b")
+	if cfg.HeartbeatTimeout != 5*time.Minute || cfg.HeartbeatChannel != "ml-demo" || cfg.HeartbeatName != "site-b" {
+		t.Errorf("heartbeat config = %v %q %q", cfg.HeartbeatTimeout, cfg.HeartbeatChannel, cfg.HeartbeatName)
+	}
+	cfg = mustLoad(t, "DISCORD_WEBHOOK_URL="+hookA, "HEARTBEAT_TIMEOUT=90s")
+	if cfg.HeartbeatChannel != DefaultChannel {
+		t.Errorf("heartbeat channel = %q, want default", cfg.HeartbeatChannel)
+	}
+	for _, tc := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"HEARTBEAT_TIMEOUT=soon"}, "HEARTBEAT_TIMEOUT"},
+		{[]string{"HEARTBEAT_TIMEOUT=5s"}, "at least 10s"},
+		{[]string{"HEARTBEAT_TIMEOUT=5m", "HEARTBEAT_CHANNEL=nope"}, `no webhook configured for channel "nope"`},
+		{[]string{"HEARTBEAT_CHANNEL=ops"}, "need HEARTBEAT_TIMEOUT"},
+		{[]string{"HEARTBEAT_TIMEOUT=5m", "HEARTBEAT_NAME=" + strings.Repeat("x", 101)}, "longer than 100"},
+	} {
+		_, err := load(t, append([]string{"DISCORD_WEBHOOK_URL=" + hookA}, tc.env...)...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: err = %v, want it to contain %q", tc.env, err, tc.want)
+		}
+	}
+}

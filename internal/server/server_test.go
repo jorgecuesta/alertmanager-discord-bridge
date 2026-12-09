@@ -359,3 +359,69 @@ func TestMetricsEndpoint(t *testing.T) {
 		}
 	}
 }
+
+type beats struct{ n int }
+
+func (b *beats) Beat() { b.n++ }
+
+func TestHeartbeatEndpoint(t *testing.T) {
+	h := newHarness(t, nil)
+	if w := h.do("POST", "/heartbeat", "{}"); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /heartbeat with the switch off = %d, want 404", w.Code)
+	}
+
+	cfg, err := config.Load([]string{"ALLOW_INSECURE_WEBHOOK_HOST=true", "DISCORD_WEBHOOK_URL=http://x/api/webhooks/1/s",
+		"AUTH_TOKEN=tok", "MAX_BODY_BYTES=64"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := metrics.New("test")
+	srv := New(cfg, render.New(nil, nil, time.Now), nil, m, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	b := &beats{}
+	srv.SetHeartbeat(b)
+	handler := srv.Handler()
+	post := func(body string, auth string) int {
+		req := httptest.NewRequest("POST", "/heartbeat", strings.NewReader(body))
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := post("{}", ""); code != http.StatusUnauthorized || b.n != 0 {
+		t.Fatalf("unauthenticated heartbeat = %d, beats %d", code, b.n)
+	}
+	if code := post(strings.Repeat("x", 65), "Bearer tok"); code != http.StatusBadRequest || b.n != 0 {
+		t.Fatalf("oversized heartbeat = %d, beats %d", code, b.n)
+	}
+	if code := post(`{"status":"firing"}`, "Bearer tok"); code != http.StatusNoContent || b.n != 1 {
+		t.Fatalf("heartbeat = %d, beats %d", code, b.n)
+	}
+	var out strings.Builder
+	_ = m.Write(&out)
+	for _, want := range []string{
+		`alertmanager_discord_bridge_heartbeats_total{result="ok"} 1`,
+		`alertmanager_discord_bridge_heartbeats_total{result="unauthorized"} 1`,
+		`alertmanager_discord_bridge_heartbeats_total{result="bad_request"} 1`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+	if strings.Contains(out.String(), "heartbeat_missing") {
+		t.Error("heartbeat gauges exported before SetHeartbeatState")
+	}
+	last := time.Unix(1765231200, 0)
+	m.SetHeartbeatState(func() (time.Time, bool) { return last, true })
+	out.Reset()
+	_ = m.Write(&out)
+	for _, want := range []string{
+		"alertmanager_discord_bridge_heartbeat_last_received_timestamp_seconds 1.7652312e+09",
+		"alertmanager_discord_bridge_heartbeat_missing 1",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("metrics lack %q:\n%s", want, out.String())
+		}
+	}
+}
