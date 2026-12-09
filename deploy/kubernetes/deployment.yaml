@@ -25,7 +25,7 @@ spec:
       containers:
         - name: bridge
           # Pin by digest in production: ...:<version>@sha256:<digest>
-          image: ghcr.io/jorgecuesta/alertmanager-discord-bridge:1.0.0 # x-release-please-version
+          image: ghcr.io/jorgecuesta/alertmanager-discord-bridge:1.1.0 # x-release-please-version
           ports:
             - name: http
               containerPort: 8080
