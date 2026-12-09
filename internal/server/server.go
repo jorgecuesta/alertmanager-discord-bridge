@@ -38,7 +38,15 @@ type Server struct {
 	log      *slog.Logger
 	// authDigest is sha256("Bearer <token>"), nil when auth is off.
 	authDigest []byte
+	// heartbeat receives POST /heartbeat; nil when the dead man's switch is off.
+	heartbeat Beater
 }
+
+// Beater records one heartbeat.
+type Beater interface{ Beat() }
+
+// SetHeartbeat enables POST /heartbeat. Call it before Handler.
+func (s *Server) SetHeartbeat(b Beater) { s.heartbeat = b }
 
 // New wires a Server.
 func New(cfg *config.Config, r *render.Renderer, s Sender, m *metrics.Metrics, log *slog.Logger) *Server {
@@ -59,6 +67,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /alert/{channel}", func(w http.ResponseWriter, r *http.Request) {
 		s.handleAlert(w, r, r.PathValue("channel"))
 	})
+	if s.heartbeat != nil {
+		mux.HandleFunc("POST /heartbeat", s.handleHeartbeat)
+	}
 	mux.HandleFunc("GET /healthz", ok)
 	mux.HandleFunc("GET /readyz", ok)
 	mux.Handle("GET /metrics", s.metrics.Handler())
@@ -135,6 +146,25 @@ func (s *Server) handleAlert(w http.ResponseWriter, r *http.Request, channel str
 	}
 	log.Info("alerts delivered", "alerts", len(rendered), "messages", len(chunks), "status", msg.Status, "group_key", msg.GroupKey)
 	s.metrics.Request("ok")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleHeartbeat records a heartbeat. The body (Alertmanager's Watchdog
+// group) is read and discarded: any authorized POST counts.
+func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		s.log.Warn("unauthorized heartbeat", "remote", r.RemoteAddr)
+		s.metrics.Heartbeat("unauthorized")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes)); err != nil {
+		s.metrics.Heartbeat("bad_request")
+		http.Error(w, "request body too large or unreadable", http.StatusBadRequest)
+		return
+	}
+	s.heartbeat.Beat()
+	s.metrics.Heartbeat("ok")
 	w.WriteHeader(http.StatusNoContent)
 }
 

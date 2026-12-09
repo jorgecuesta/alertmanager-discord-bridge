@@ -41,6 +41,11 @@ alertmanager_discord_bridge_discord_requests_total{code="429"} 50
 alertmanager_discord_bridge_discord_requests_total{code="4xx"} 0
 alertmanager_discord_bridge_discord_requests_total{code="5xx"} 0
 alertmanager_discord_bridge_discord_requests_total{code="error"} 0
+# HELP alertmanager_discord_bridge_heartbeats_total Heartbeat requests handled, by result.
+# TYPE alertmanager_discord_bridge_heartbeats_total counter
+alertmanager_discord_bridge_heartbeats_total{result="bad_request"} 0
+alertmanager_discord_bridge_heartbeats_total{result="ok"} 0
+alertmanager_discord_bridge_heartbeats_total{result="unauthorized"} 0
 # HELP alertmanager_discord_bridge_build_info Build information.
 # TYPE alertmanager_discord_bridge_build_info gauge
 alertmanager_discord_bridge_build_info{version="v1 \"x\"\\"} 1

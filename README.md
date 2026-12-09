@@ -205,6 +205,9 @@ are never logged.
 | `MAX_BODY_BYTES` | `1048576` | Maximum request body size. |
 | `DISCORD_TIMEOUT` | `10s` | Timeout of one HTTP attempt against Discord. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `HEARTBEAT_TIMEOUT` | | Turns on the [heartbeat watch](#heartbeat-watch-dead-mans-switch): post DOWN when `POST /heartbeat` stays silent this long (at least `10s`, e.g. `5m`). |
+| `HEARTBEAT_CHANNEL` | default channel | Channel name (as in `/alert/<name>`) the heartbeat messages go to. Its mention applies to the DOWN message. |
+| `HEARTBEAT_NAME` | | Name shown in heartbeat messages, to tell several watchers apart. |
 
 ## Endpoints
 
@@ -212,6 +215,7 @@ are never logged.
 |---|---|
 | `POST /alert` | Alertmanager webhook, default channel. |
 | `POST /alert/{channel}` | Alertmanager webhook, named channel. Unknown channel: `404`. |
+| `POST /heartbeat` | Heartbeat, only when `HEARTBEAT_TIMEOUT` is set. Any authorized POST counts; the body is discarded. |
 | `GET /healthz` | Liveness. |
 | `GET /readyz` | Readiness. |
 | `GET /metrics` | Prometheus metrics. |
@@ -237,7 +241,43 @@ local listener; the image's `HEALTHCHECK` uses it, since distroless has no shell
 | `alertmanager_discord_bridge_requests_total` | `result`: `ok`, `bad_request`, `unauthorized`, `unknown_channel`, `discord_error` |
 | `alertmanager_discord_bridge_alerts_total` | `level`: `down`, `warning`, `recovered` |
 | `alertmanager_discord_bridge_discord_requests_total` | `code`: `2xx`, `429`, `4xx`, `5xx`, `error` (one per HTTP attempt) |
+| `alertmanager_discord_bridge_heartbeats_total` | `result`: `ok`, `unauthorized`, `bad_request` |
+| `alertmanager_discord_bridge_heartbeat_last_received_timestamp_seconds` | gauge, only with the heartbeat watch on; `0` before the first heartbeat |
+| `alertmanager_discord_bridge_heartbeat_missing` | gauge, only with the heartbeat watch on; `1` while reported missing |
 | `alertmanager_discord_bridge_build_info` | `version` (gauge, always 1) |
+
+## Heartbeat watch (dead man's switch)
+
+Fast alert rules do not help when Prometheus or Alertmanager itself is down:
+nothing is sent, and silence looks like health. The heartbeat watch turns that
+silence into a message. Alertmanager sends an always-firing alert, such as
+kube-prometheus' `Watchdog`, to `POST /heartbeat` every minute. When nothing
+arrives for `HEARTBEAT_TIMEOUT`, the bridge posts one DOWN message; when
+heartbeats come back, it posts one RECOVERED message. The clock starts at
+start-up, so a pipeline that never sent a heartbeat is reported too.
+
+Run the watcher outside what it watches, on another node or site, and run more
+than one if you can. Give each its own URL in the receiver: behind a single
+load-balanced Service each watcher would only see part of the heartbeats.
+
+```yaml
+route:
+  routes:
+    - receiver: heartbeat
+      matchers: ['alertname = "Watchdog"']
+      group_wait: 0s
+      group_interval: 30s
+      repeat_interval: 1m
+receivers:
+  - name: heartbeat
+    webhook_configs:
+      - url: http://watcher-a:8080/heartbeat
+      - url: http://watcher-b:8080/heartbeat
+```
+
+A failed Discord post is retried on the next check (every fifth of the
+timeout, between 1 s and 15 s). Scrape the watchers too: if one of them dies,
+your normal alerts report it, and if Alertmanager dies, the watchers do.
 
 ## Levels and the broken set
 
